@@ -28,5 +28,22 @@ async function scenario(destination){
  const login=await scenario({hostname:'login.alibaba.com',pathname:'/login.htm'});
  assert.equal(login.aborts,1,'跳到登录页面不能冒充页3成功');
  assert(!login.logs.some(x=>x.includes('✅ 已跳转页3')));
+ // “不允许重填”只能请求暂停，不能伪报跳过或成功。
+ const loadStart = source.indexOf('async function loadBatchProduct(rowNum)');
+ const loadEnd = source.indexOf('\n}\n', loadStart) + 2;
+ const messages = [];
+ const pausedPage = {
+  URLSearchParams, location: { search: '?row=2&task=task' }, window: {}, sessionStorage: { getItem: () => null },
+  updateProductInfo() {}, log() {},
+  sendMessageRetry: async message => {
+   messages.push(message);
+   return message.action === 'getProductByRow'
+    ? { ok: true, autoFillAllowed: false, data: { row: 2, _publishTaskId: 'task' } } : { ok: true };
+  }
+ };
+ vm.createContext(pausedPage);vm.runInContext(source.slice(loadStart, loadEnd), pausedPage);
+ await vm.runInContext('loadBatchProduct(2)', pausedPage);
+ assert(messages.some(message => message.action === 'holdPublishReview'));
+ assert(!messages.some(message => message.action === 'publishFilled'));
  console.log('PASS page2 navigation: shared image DOM, real click, destination, no-op and login rejection');
 })().catch(e=>{console.error(e);process.exitCode=1;});

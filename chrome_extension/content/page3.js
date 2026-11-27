@@ -4938,16 +4938,13 @@ async function loadBatchProduct(rowNum) {
                             sessionStorage.setItem('polo_page3_prefilled::' + completedTask + '::' + completedRow, '1');
                     } catch (_) {}
                 }
-                // 只有「硬失败」才阻断自动保存。⚠️ 多半是"某项没找到/未确认"这类可容忍项，
-                // 若也阻断，一行一个警告就会让整批停在等人工保存（实测：省份误判导致每行都不保存）。
-                const hasErrors = results.some(r => /^❌/u.test(String(r == null ? '' : r).trim()));
-                // 只说"有未完成项"没法定位，把具体是哪几条打出来
-            if (hasProblems) {
-                const bad = results.filter(r => /^[⚠️❌]/u.test(String(r == null ? '' : r).trim()) && !String(r).includes('仍有未完成项')).slice(0, 5);
-                log('填入结束，仍有未完成项：' + (bad.join(' | ') || '（无明细）'), 'warn');
-            } else {
-                log('🎉 全部填入完成！', 'success');
-            }
+                // 填入日志只用于诊断；是否保存由后面的实际表单检查决定。
+                if (hasProblems) {
+                    const bad = results.filter(r => /^[⚠️❌]/u.test(String(r == null ? '' : r).trim()) && !String(r).includes('仍有未完成项')).slice(0, 5);
+                    log('填入结束，仍有未完成项：' + (bad.join(' | ') || '（无明细）'), 'warn');
+                } else {
+                    log('🎉 全部填入完成！', 'success');
+                }
 
                 let autoSaved = false;
                 try {

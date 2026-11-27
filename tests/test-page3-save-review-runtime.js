@@ -29,6 +29,7 @@ function fixture(options = {}) {
             if (message.action === 'finishPublishReview') return { ok: !options.finishFails };
             const token = read()?.state;
             return { ok: true, rows: { 2: { itemId: options.evidenceItem || '123', verified: true,
+                reviewPending: !options.reviewAlreadyFinished,
                 reviewCycleId: options.oldCycle ? 'old' : token?.cycleId,
                 reviewAttempt: options.oldAttempt ? 0 : token?.attempt } } };
         } };
@@ -70,8 +71,57 @@ function fixture(options = {}) {
     f = fixture({ finishFails: true }); f.write({ ...f.state, phase: 'saving', attempt: 1 });
     await assert.rejects(f.run(), /后台/); assert.equal(f.c.PoloSaveReviewRuntime.busy, false);
     f = fixture(); f.write({ ...f.state, phase: 'saving', attempt: 1 });
-    await assert.rejects(f.run({ refreshQuality: async () => { throw Error('质量检测超时'); } }), /质量/);
+    assert.equal((await f.run({ refreshQuality: async () => { throw Error('质量检测超时'); } })).phase, 'blocked');
+    assert.equal(f.read().state.qualityRecoveries, 1);
+    assert.equal(f.calls.filter(c => c[0] === 'save').length, 1);
+    assert(!f.calls.some(c => c[0] === 'repair'));
     assert(!f.calls.some(c => c[1] === 'finishPublishReview'));
+    // 新文档恢复仍带一次性额度；若质量助手仍卡住，不再保存。
+    f = fixture(); f.write({ ...f.state, phase: 'saving', attempt: 2, qualityRecoveries: 1 });
+    await assert.rejects(f.run({ refreshQuality: async () => { throw Error('未找到商品质量助手的检测按钮'); } }), /检测按钮/);
+    assert(!f.calls.some(c => c[0] === 'save' || c[0] === 'repair' || c[1] === 'finishPublishReview'));
+    // 重存成功重载后可正常完成，不能因恢复过就永久阻断。
+    f = fixture(); f.write({ ...f.state, phase: 'saving', attempt: 2, qualityRecoveries: 1 });
+    assert.equal((await f.run({ refreshQuality: async () => {} })).phase, 'complete');
+    assert(!f.calls.some(c => c[0] === 'save' || c[0] === 'repair'));
+    f = fixture(); f.write({ ...f.state, phase: 'saving', attempt: 1 });
+    await assert.rejects(f.run({ refreshQuality: async () => { throw Error('点击身份校验失败'); } }), /身份/);
+    assert(!f.calls.some(c => c[0] === 'save'));
+    f = fixture(); f.write({ ...f.state, phase: 'saving', attempt: 1 });
+    await assert.rejects(f.run({ refreshQuality: async () => {
+        f.c.sessionStorage.setItem = () => { throw Error('quota during quality recovery'); };
+        throw Error('质量检测超时');
+    } }), /quota/);
+    assert(!f.calls.some(c => c[0] === 'save'));
+    f = fixture({ reviewAlreadyFinished: true }); f.write({ ...f.state, phase: 'complete', attempt: 1 });
+    await assert.rejects(f.run({ refreshQuality: async () => { throw Error('质量检测超时'); } }), /本轮已结束/);
+    assert(!f.calls.some(c => c[0] === 'save'));
+    f = fixture(); f.write({ ...f.state, phase: 'saving', attempt: 1 });
+    await assert.rejects(f.run({ refreshQuality: async () => { f.setValue(''); throw Error('质量检测超时'); } }), /内容检查/);
+    assert.equal(f.read().state.phase, 'reviewing');
+    assert(!f.calls.some(c => c[0] === 'save' || c[0] === 'repair'));
+    f = fixture(); f.write({ ...f.state, phase: 'saving', attempt: 1 });
+    let qualityFailed = false;
+    await assert.rejects(f.run({ refreshQuality: async () => { qualityFailed = true; throw Error('质量检测超时'); },
+        send: async message => qualityFailed && message.action === 'getUploadedRows'
+            ? { ok: true, rows: {} } : f.config.send(message) }), /此前保存未确认/);
+    assert(!f.calls.some(c => c[0] === 'save'));
+    // 真实质量检测器与运行器组合：已有“检测中”先等待，超时才重存一次。
+    f = fixture(); f.write({ ...f.state, phase: 'saving', attempt: 1 });
+    const busyCard = { textContent: '商品质量助手 检测中', closest: () => null,
+        getBoundingClientRect: () => ({ height: 20 }), querySelector: () => null, querySelectorAll: () => [] };
+    const busyDoc = { querySelectorAll: () => [busyCard] };
+    let detectionWaits = 0;
+    const waitingQuality = () => f.c.PoloPage3Review.detectQuality(busyDoc,
+        async () => { throw Error('检测中不应点击'); }, {
+            attempts: 3, wait: async () => { detectionWaits++; }
+        });
+    assert.equal((await f.run({ refreshQuality: waitingQuality })).phase, 'blocked');
+    assert.equal(detectionWaits, 3);
+    assert.equal(f.read().state.qualityRecoveries, 1);
+    assert.equal(f.calls.filter(call => call[0] === 'save').length, 1);
+    assert(!f.calls.some(call => call[0] === 'repair'));
+
     // 检查通过后质量检测仍可能等待；期间出现空缺不得使用旧complete放行。
     f = fixture(); f.write({ ...f.state, phase: 'saving', attempt: 1 });
     let finalHeld = 0;

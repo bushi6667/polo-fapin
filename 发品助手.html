@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta name="polo-build" content="2026-11-04T20:43:16+0800">
+<meta name="polo-build" content="2026-11-27T10:04:31+0800">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#30263f">
@@ -568,49 +568,47 @@ body::after {
 }
 
 .batch-bar {
+    flex-direction: column;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    background: #242640;
+    border: 1px solid #4a4d75;
+    border-radius: 12px;
+    font-size: 12px;
+}
+.batch-bar-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    /* 控件多、面板窄时换行，而不是把文字压成竖排 */
-    flex-wrap: wrap;
-    gap: 6px 10px;
-    padding: 8px 12px;
-    margin-bottom: 10px;
-    background: rgba(77, 150, 255, 0.1);
-    border: 1px solid rgba(77, 150, 255, 0.2);
-    border-radius: 12px;
-    font-size: 12px;
-    color: rgba(255,255,255,0.9);
+    gap: 6px;
 }
-.batch-bar-left {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;          /* 同上：宁换行不压字 */
-    gap: 6px 8px;
-    flex: 1 1 auto;
-    min-width: 0;
+.batch-bar-actions {
+    margin-top: 6px;
+    padding-top: 4px;
+    border-top: 1px solid #4a4d75;
 }
-/* 工具条里所有文字都不许折行（否则窄面板会出现竖排的「全 选」「跳 过 已 保 存」） */
-.batch-bar .batch-select-all span,
-.batch-bar .batch-skip-uploaded span,
-.batch-bar .batch-count,
-.batch-bar .batch-size-field,
-.batch-bar .batch-size-field span {
+.batch-bar button {
+    font: inherit;
     white-space: nowrap;
 }
+.batch-bar button:focus-visible {
+    outline: 2px solid #d5ccff;
+    outline-offset: 2px;
+}
+.batch-select-all, .batch-skip-uploaded {
+    padding: 4px 2px;
+    border: 0;
+    background: transparent;
+    color: #e8e6f6;
+    cursor: pointer;
+}
 .batch-select-all {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     gap: 6px;
-    cursor: pointer;
-    user-select: none;
-    padding: 4px 8px;
-    border-radius: 8px;
-    transition: background 0.2s;
 }
-.batch-select-all:hover {
-    background: rgba(255,255,255,0.08);
-}
+.batch-skip-uploaded { color: #c7bafa; }
+.batch-select-all:hover, .batch-skip-uploaded:hover { text-decoration: underline; }
 .batch-select-all .mini-check {
     width: 14px;
     height: 14px;
@@ -632,69 +630,19 @@ body::after {
     font-weight: 700;
     line-height: 1;
 }
-.batch-count {
-    color: rgba(255,255,255,0.6);
-}
-.batch-count strong {
-    color: var(--accent);
-    font-weight: 600;
-}
-/* 每批款数：用户自己填，1-500 */
-.batch-size-field {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    color: rgba(255,255,255,0.6);
-}
-.batch-size-field input {
-    width: 48px;
-    padding: 3px 4px;
+.batch-count { color: #bcbad1; }
+.batch-count strong { color: #fff; }
+.batch-bar .batch-publish-btn {
+    padding: 7px 12px;
+    border: 0;
     border-radius: 8px;
-    border: 1px solid rgba(255,255,255,0.18);
-    background: rgba(0,0,0,0.25);
-    color: inherit;
-    font-size: 12px;
-    text-align: center;
-}
-.batch-size-field input:disabled { opacity: 0.45; cursor: not-allowed; }
-.batch-size-field input:focus { outline: none; border-color: var(--accent); }
-.batch-publish-btn {
-    padding: 6px 14px;
-    border: none;
-    border-radius: 10px;
-    background: linear-gradient(135deg, #4d96ff 0%, #6b7bff 100%);
-    color: white;
-    font-size: 12px;
+    background: #6952b5;
+    color: #fff;
     font-weight: 600;
     cursor: pointer;
-    flex: 0 0 auto;           /* 按钮不许被挤窄 */
-    white-space: nowrap;      /* 「批量发品」不折成两行 */
-    margin-left: auto;        /* 换行后仍靠右，不像个孤零零的块 */
-    min-width: 96px;
-    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast), transform 0.2s;
-    box-shadow: 0 2px 8px rgba(77, 150, 255, 0.3);
 }
-.batch-publish-btn:hover:not(:disabled) {
-    transform: translateY(-1px);
-    box-shadow: 0 4px 12px rgba(77, 150, 255, 0.4);
-}
-.batch-publish-btn:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-}
-.batch-skip-uploaded {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    cursor: pointer;
-    user-select: none;
-    padding: 4px 8px;
-    border-radius: 8px;
-    transition: background 0.2s;
-}
-.batch-skip-uploaded:hover {
-    background: rgba(255,255,255,0.08);
-}
+.batch-publish-btn:hover:not(:disabled) { background: #735bc0; }
+.batch-publish-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .card-thumb {
     width: 56px;
@@ -1839,26 +1787,17 @@ body::after {
                 </h2>
                 <div id="productBatch" style="display:none;margin:-6px 0 8px;padding-left:2px;font-size:12px;color:#8c8c8c;"></div>
                 <div class="batch-bar" id="batchBar" style="display: none;">
-                    <div class="batch-bar-left">
-                        <div class="batch-select-all" onclick="toggleSelectAll()">
-                            <div class="mini-check" id="selectAllCheck"></div>
-                            <span>全选</span>
-                        </div>
-                        <div class="batch-skip-uploaded" onclick="toggleSkipUploaded()">
-                            <div class="mini-check" id="skipUploadedCheck"></div>
-                            <span>跳过已保存</span>
-                        </div>
-                        <span class="batch-count">已选 <strong id="selectedCount">0</strong> 个</span>
+                    <div class="batch-bar-row">
+                        <span class="batch-count" aria-live="polite">已选 <strong id="selectedCount">0</strong> 个</span>
+                        <button type="button" class="batch-publish-btn" id="batchPublishBtn" disabled onclick="batchPublish()">批量发品</button>
                     </div>
-                    <!-- 「每批」放在左侧分组外：窄面板时它和按钮同一行，工具条只占两行 -->
-                    <label class="batch-size-field" id="pubBatchSizeField"
-                           title="每批发几款（1-500）。改的是下一批，不会打断当前批次">
-                        <span>每批</span>
-                        <input type="number" id="pubBatchSize" min="1" max="500" step="1" value="50"
-                               aria-label="每批款数（1-500）" />
-                        <span>款</span>
-                    </label>
-                    <button class="batch-publish-btn" id="batchPublishBtn" disabled onclick="batchPublish()">批量发品</button>
+                    <div class="batch-bar-row batch-bar-actions">
+                        <button type="button" class="batch-select-all" id="batchSelectAll" aria-pressed="false" onclick="toggleSelectAll()">
+                            <span class="mini-check" id="selectAllCheck" aria-hidden="true"></span>
+                            <span>全选</span>
+                        </button>
+                        <button type="button" class="batch-skip-uploaded" onclick="toggleSkipUploaded()">跳过已保存</button>
+                    </div>
                 </div>
                 <div class="product-cards" id="productCards"></div>
             </div>
@@ -2737,7 +2676,6 @@ async function loadFromLocalStorage() {
 }
 
 let selectedRows = new Set();
-let skipUploaded = false;
 let uploadedRowsFileKey = null;
 let uploadedRows = {};   // 已核实保存（跳过依据）
 let legacyRows = {};     // 旧 uploaded 标记：历史待核，仅展示
@@ -2751,65 +2689,31 @@ function updateBatchBar() {
     const selectedCountEl = document.getElementById('selectedCount');
     const batchPublishBtn = document.getElementById('batchPublishBtn');
     const selectAllCheck = document.getElementById('selectAllCheck');
-    const skipUploadedCheck = document.getElementById('skipUploadedCheck');
 
-    const count = selectedRows.size;
-    if (count > 0) {
-        batchBar.style.display = 'flex';
-    } else {
-        batchBar.style.display = 'none';
-    }
-    selectedCountEl.textContent = count;
-    batchPublishBtn.disabled = count === 0;
-
-    if (skipUploadedCheck) {
-        if (skipUploaded) {
-            skipUploadedCheck.classList.add('checked');
-        } else {
-            skipUploadedCheck.classList.remove('checked');
-        }
-    }
-
-    const uploadableCount = skipUploaded
-        ? products.filter(p => !uploadedRows[p.row]).length
-        : products.length;
-
-    if (count === uploadableCount && uploadableCount > 0 && count > 0) {
-        selectAllCheck.classList.add('checked');
-    } else {
-        selectAllCheck.classList.remove('checked');
-    }
+    batchBar.style.display = selectedRows.size ? 'flex' : 'none';
+    selectedCountEl.textContent = selectedRows.size;
+    batchPublishBtn.disabled = selectedRows.size === 0;
+    const allSelected = products.length > 0 && selectedRows.size === products.length;
+    if (allSelected) selectAllCheck.classList.add('checked');
+    else selectAllCheck.classList.remove('checked');
+    document.getElementById('batchSelectAll')?.setAttribute('aria-pressed', String(allSelected));
 }
 
 function toggleSkipUploaded() {
-    skipUploaded = !skipUploaded;
-    const skipUploadedCheck = document.getElementById('skipUploadedCheck');
-    if (skipUploadedCheck) {
-        if (skipUploaded) {
-            skipUploadedCheck.classList.add('checked');
-            const selectedList = Array.from(selectedRows);
-            for (const row of selectedList) {
-                if (uploadedRows[row]) {
-                    selectedRows.delete(row);
-                    const checkbox = document.querySelector(`.product-card .batch-checkbox[data-row="${row}"]`);
-                    if (checkbox) checkbox.classList.remove('checked');
-                }
-            }
-            showToast('ℹ️ 已跳过已保存的产品');
-        } else {
-            skipUploadedCheck.classList.remove('checked');
-        }
+    let removed = 0;
+    for (const row of Array.from(selectedRows)) {
+        if (!uploadedRows[row]) continue;
+        selectedRows.delete(row);
+        document.querySelector(`.product-card .batch-checkbox[data-row="${row}"]`)?.classList.remove('checked');
+        removed++;
     }
     updateBatchBar();
+    showToast(`ℹ️ 本次选择已排除 ${removed} 个已保存产品，可随时重新勾选`);
 }
 
 function toggleSelectRow(rowNum, event) {
     if (event) {
         event.stopPropagation();
-    }
-    if (skipUploaded && uploadedRows[rowNum]) {
-        showToast('ℹ️ 已开启跳过已保存，无法勾选');
-        return;
     }
     if (selectedRows.has(rowNum)) {
         selectedRows.delete(rowNum);
@@ -2828,9 +2732,7 @@ function toggleSelectRow(rowNum, event) {
 }
 
 function toggleSelectAll() {
-    const uploadableProducts = skipUploaded
-        ? products.filter(p => !uploadedRows[p.row])
-        : products;
+    const uploadableProducts = products;
 
     const uploadableRows = new Set(uploadableProducts.map(p => p.row));
     const allSelected = uploadableProducts.length > 0 &&
@@ -2856,7 +2758,7 @@ function toggleSelectAll() {
     });
 }
 
-// 批量发品：产品快照与队列在一次请求中创建；每批款数由设置（1-500）决定
+// 批量发品：产品快照与队列在一次请求中创建，助手新任务使用单页连续模式
 function batchPublish() {
     window.UnifiedTaskStarted?.();
     const selectedProducts = getSelectedProducts();
@@ -2903,6 +2805,7 @@ function batchPublish() {
     try {
         chrome.runtime.sendMessage(EXTENSION_ID, {
             action: 'openBatchPublish',
+            singlePage: true,
             rows: selectedProducts.map(p => p.row), products: batchData,
             fileKey: currentFileKey(),
             imageDir: baseDir ? baseDir + '/extracted_images' : '', colorImgDir
@@ -2910,7 +2813,7 @@ function batchPublish() {
             window.UnifiedPublishProgress?.({phase:'idle'});
             if (chrome.runtime.lastError || !resp) { showToast('❌ 无法启动发品任务'); refreshPublishState(); return; }
             if (!resp.ok) { showToast('❌ ' + (resp.error || '无法启动发品任务')); refreshPublishState(); return; }
-            showToast(`🚀 发品任务已启动：共 ${selectedProducts.length} 款，每批 ${resp.batchSize || 50} 款`);
+            showToast(`🚀 单页连续发品已启动：共 ${selectedProducts.length} 款，保存复查通过后关闭并继续下一件`);
             refreshPublishState();
         });
     } catch (e) {
@@ -3669,18 +3572,13 @@ let lastPublishState = null;
 
 const publishBatchEl = () => document.getElementById('batchPublishBatch');
 const publishPendingEl = () => document.getElementById('batchPublishPending');
-const publishPagesEl = () => document.getElementById('batchPublishPages');
 const publishPauseEl = () => document.getElementById('batchPublishPause');
 const publishToggleEl = () => document.getElementById('pubToggleBtn');
 const publishRetryEl = () => document.getElementById('pubRetryBtn');
 const publishSkipEl = () => document.getElementById('pubSkipBtn');
-const publishBatchInput = () => document.getElementById('pubBatchSize');
 
 const PUBLISH_REASON_TEXT = {
     batch: '本批已达上限',
-    pageLimit: '发品页面数达上限',
-    memory: '内存 / 提交额度不足',
-    monitorFail: '内存监测不可用',
     manual: '你手动停止了',
     tabClosed: '当前行标签被关闭',
     rowTimeout: '当前行填写超时',
@@ -3727,11 +3625,9 @@ function renderPublishState(s) {
     if (cur) cur.textContent = s.currentRow ? (s.rowRetryable ? `row${s.currentRow} 待处理` : `row${s.currentRow}${paused ? ' 尚未结束' : ' 正在填写'}`) : (done ? '预填完成' : `剩 ${remain} 款`);
 
     const b = publishBatchEl();
-    if (b) b.textContent = `本批已开 ${s.batchOpened || 0}/${s.batchSize || 0} · 本批已填 ${s.batchFilled || 0}`;
+    if (b) b.textContent = s.singlePage ? '单页连续运行 · 保存复查通过后关页' : `本批已开 ${s.batchOpened || 0}/${s.batchSize || 0} · 本批已填 ${s.batchFilled || 0}`;
     const p = publishPendingEl();
     if (p) p.textContent = `待保存 ${s.pendingSaveCount || 0}`;
-    const pg = publishPagesEl();
-    if (pg) pg.textContent = `页面 ${s.pages || 0}/${s.pageLimit || 0}`;
 
     const pauseEl = publishPauseEl();
     if (pauseEl) {
@@ -3744,7 +3640,7 @@ function renderPublishState(s) {
     }
 
     // 当前行处于"已失效"状态时（rowRetryable 由扩展的行失效状态决定，与资源暂停原因分开），
-    // 「继续」只会空等 → 禁用并引导用重试/跳过
+    // 失败时仍允许继续：由后台记录人工接管并推进下一件。
     const needExplicit = paused && s.rowRetryable === true;
     const btn = publishToggleEl();
     if (btn) {
@@ -3752,62 +3648,16 @@ function renderPublishState(s) {
         if (running) { btn.textContent = '⏸ 暂停'; btn.disabled = false; btn.title = '暂停后不再开新页，当前页仍保留'; }
         else if (done) { btn.textContent = '已完成'; btn.disabled = true; btn.title = ''; }
         else if (needExplicit) {
-            btn.textContent = '▶ 继续下一批'; btn.disabled = true;
-            btn.title = '当前行页面已失效，请先「↻ 重试当前行」或「⏭ 跳过当前行」';
+            btn.textContent = '▶ 继续下一件'; btn.disabled = false;
+            btn.title = '当前行由你人工处理；继续下一件，不重新填入当前行';
         } else {
-            btn.textContent = '▶ 继续下一批'; btn.disabled = false;
-            btn.title = `继续下一批（${s.batchSize || s.settingsBatchSize || 50} 款）`;
+            btn.textContent = s.singlePage ? '▶ 继续发品' : '▶ 继续下一批'; btn.disabled = false;
+            btn.title = s.singlePage ? '继续单页发品，保存复查通过后自动关闭当前页' : `继续下一批（${s.batchSize || s.settingsBatchSize || 50} 款）`;
         }
     }
     // 仅"当前行卡住"时提供重试 / 明确跳过
     const rb = publishRetryEl(); if (rb) rb.style.display = needExplicit ? 'inline-block' : 'none';
     const sb = publishSkipEl(); if (sb) sb.style.display = needExplicit ? 'inline-block' : 'none';
-
-    // 每批款数：运行中不可改（改的是"下一批"，由扩展在继续时同步到任务）
-    const inp = publishBatchInput();
-    if (inp) {
-        if (document.activeElement !== inp) inp.value = String(s.batchSize || s.settingsBatchSize || 50);
-        inp.disabled = running;
-        inp.title = running
-            ? '运行中不改当前批次；改了下一批生效（暂停后可编辑）'
-            : '每批发几款（1-500）。改的是下一批，不会打断当前批次';
-        // 赋值而非 addEventListener：重绘时覆盖同一属性，不会累积监听
-        inp.onchange = (typeof onPublishBatchSizeChange === 'function') ? onPublishBatchSizeChange : null;
-    }
-}
-
-// 每批款数：空/非数字回退当前值，小于 1 夹到 1，大于 500 夹到 500，再写回扩展设置
-function onPublishBatchSizeChange() {
-    const inp = publishBatchInput();
-    if (!inp) return;
-    const cur = Number((lastPublishState && (lastPublishState.settingsBatchSize || lastPublishState.batchSize)) || 50) || 50;
-    const raw = String(inp.value === null || inp.value === undefined ? '' : inp.value).trim();
-    let v = parseInt(raw, 10);
-    if (raw === '' || !Number.isFinite(v)) {     // 空 / 非数字 → 回退当前值，不发请求
-        inp.value = String(cur);
-        showToast(`⚠️ 每批需填 1-500 的整数，已恢复为 ${cur} 款`);
-        return;
-    }
-    if (v < 1) v = 1;                             // 0 / 负数 → 1（与扩展侧口径一致）
-    if (v > 500) v = 500;
-    inp.value = String(v);
-    if (v === cur) return;                        // 没变化，不写库也不打扰
-    try {
-        chrome.runtime.sendMessage(EXTENSION_ID, { action: 'setPublishSettings', patch: { batchSize: v } }, (r) => {
-            if (chrome.runtime.lastError || !r || !r.ok) {
-                showToast('❌ 每批款数保存失败，已恢复为 ' + cur + ' 款');
-                inp.value = String(cur);
-                return;
-            }
-            const saved = Number((r.settings && r.settings.batchSize) || v) || v;
-            inp.value = String(saved);
-            showToast(`✅ 每批 ${saved} 款（下一批生效）`);
-            refreshPublishState();
-        });
-    } catch (e) {
-        showToast('❌ ' + e.message + '，已恢复为 ' + cur + ' 款');
-        inp.value = String(cur);
-    }
 }
 
 function handlePublishState(s) { renderPublishState(s); }
@@ -3869,15 +3719,9 @@ function exportDiagLog() {
     } catch (e) { showToast('❌ ' + e.message); }
 }
 
-// 每批款数输入框：具体值由扩展状态（publishState）驱动，这里不写死
-function initPublishBatchInput() {
-    const inp = publishBatchInput();
-    if (inp) inp.onchange = onPublishBatchSizeChange;
-}
 if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => { initPublishBatchInput(); refreshPublishState(); });
+    document.addEventListener('DOMContentLoaded', refreshPublishState);
 } else {
-    initPublishBatchInput();
     refreshPublishState();
 }
 

@@ -127,10 +127,10 @@ vm.runInContext(harness.slice(0, harness.indexOf('(async function main()')), con
     }
     assert.equal(html.includes('id="memPauseInput"'), false);
     assert.equal(html.includes('queryMemoryGate('), false);
-    assert.equal(html.includes('id="pubBatchSize"'), true, '每批款数输入框存在');
+    assert.equal(html.includes('id="pubBatchSize"'), false, '助手不显示旧批次输入框');
     assert.equal(html.includes('每批固定 50 款'), false, '不再写死"每批固定 50 款"');
     assert.equal(html.includes('继续下一批（50 款）'), false, '按钮 title 不再写死 50');
-    assert.equal(html.includes('action: \'setPublishSettings\', patch: { batchSize: v }'), true, '输入框改动会写回设置');
+    assert.equal(html.includes('action: \'setPublishSettings\', patch: { batchSize: v }'), false, '助手不再写回旧批次数量');
     function extract(name) {
         const lines = html.split('\n').map(l => l.replace(/\r$/, ''));
         const start = lines.findIndex(l => l.startsWith('function ' + name + '('));

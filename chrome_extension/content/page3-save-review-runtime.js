@@ -40,7 +40,8 @@
                     const row = response?.ok && response.rows?.[product.row];
                     if (row?.reviewCycleId === wanted.cycleId && row.reviewAttempt === wanted.attempt) {
                         if (!row.itemId || row.itemId !== itemId()) return null;
-                        return { verified: row.verified === true, cycleId: row.reviewCycleId, attempt: row.reviewAttempt };
+                        return { verified: row.verified === true, pending: row.reviewPending === true,
+                            cycleId: row.reviewCycleId, attempt: row.reviewAttempt };
                     }
                     await options.wait(500);
                 }
@@ -104,7 +105,25 @@
                     return state;
                 }
                 if (state.phase === 'complete') {
-                    if (options.refreshQuality) await options.refreshQuality();
+                    if (options.refreshQuality) {
+                        try { await options.refreshQuality(); }
+                        catch (error) {
+                            const recoverable = /未找到商品质量助手的检测按钮|质量检测超时/.test(error.message || '');
+                            if (!recoverable || (state.qualityRecoveries ?? 0) !== 0) throw error;
+                            if (!current()) throw Error('商品身份已变化，不执行质量检测恢复');
+                            const saved = await evidence(state);
+                            if (!saved?.verified || !saved.pending) throw Error('此前保存未确认或本轮已结束，不执行质量检测重存恢复');
+                            const rows = await adapter.inspect();
+                            if (!rows.length || rows.some(row => row.state !== 'pass')) {
+                                await persist({ ...state, phase: 'reviewing' });
+                                throw Error('恢复保存前内容检查未通过，不执行重存');
+                            }
+                            // 必须先持久化一次性额度；重载、异常或中断均不能重复消耗保存。
+                            await persist({ ...state, phase: 'ready', qualityRecoveries: 1 });
+                            options.log('质量助手检测未完成；此前保存已确认，仅再保存一次恢复页面，不重新填入', 'warn');
+                            continue;
+                        }
+                    }
                     if (!current()) throw Error('商品身份已变化，停止确认复查');
                     // 质量检测有异步等待；等待期间的改动不能沿用此前complete放行。
                     const finalRows = await adapter.inspect();

@@ -2,6 +2,7 @@ importScripts('directory-store.js');
 importScripts('upload/publication-images.js');
 importScripts('upload/save-click.js');
 importScripts('upload/save-evidence.js');
+importScripts('upload/single-page.js');
 importScripts('content/page3-review-company.js');
 importScripts('upload/page2_upload.js', 'upload/page3_upload.js', 'suite/suite-task.js', 'suite/suite-core.js', 'suite/suite-native-input.js');
 
@@ -323,11 +324,7 @@ async function canOpenPublishPage(t, opts) {
     if (t.currentRow !== null && !o.allowCurrentRow) {
         return { ok: false, reason: 'busy', detail: '已有正在填写的行' };
     }
-    const g = await checkPublishResources();
-    if (!g.ok) {
-        return { ok: false, reason: g.reasons[0].reason, detail: g.reasons.map(x => x.detail).join('；') };
-    }
-    return { ok: true, g };
+    return { ok: true };
 }
 
 // ---------- 设置（持久化 + 边界收敛） ----------
@@ -434,13 +431,6 @@ async function countTargetTabs() {
     return tabs.filter(t => isTargetPublishUrl(t.url)).length;
 }
 
-// 页面数量仅用于诊断；不限制总页面数、不采样内存、不请求本地服务。
-async function checkPublishResources() {
-    const settings = await getPublishSettings();
-    const pages = await countTargetTabs();
-    return { ok: true, reasons: [], pages, settings, mem: {}, threshold: null };
-}
-
 function stopPublishTick() {
     try { if (chrome.alarms) chrome.alarms.clear(PUBLISH_TICK_ALARM); } catch (_) {}
     if (publishTickTimer) { clearInterval(publishTickTimer); publishTickTimer = null; }
@@ -489,6 +479,7 @@ async function buildPublishStatePayload() {
         ok: true,
         state: t ? t.state : 'idle',
         taskId: t ? t.taskId : null,
+        singlePage: t ? t.singlePage === true : true,
         fileKey,
         batchSize: t ? t.batchSize : settings.batchSize,   // idle 时显示真实设置值，不是硬编码 50
         settingsBatchSize: settings.batchSize,
@@ -511,9 +502,7 @@ async function buildPublishStatePayload() {
         rowRetries: t ? (t.currentRowRetries || 0) : 0,
         resourceBlockDetail: t ? (t.resourceBlockDetail || '') : '',
         currentRow: t ? t.currentRow : null,
-        pages,
-        // 仅用于面板显示的分母（页面 N/M），不参与任何判断：没有开页硬闸，到上限只提示不拦。
-        pageLimit: PUBLISH_BATCH_MAX
+        pages
     };
 }
 
@@ -952,6 +941,10 @@ async function pausePublishTaskManual() {
     return withPublishLock(async () => {
         const t = await loadPublishTask();
         if (t && t.state !== 'done') {
+            if (t.singlePage) {
+                await pausePublishTaskLocked('manual', '单页发品已暂停，保留当前商品页');
+                return;
+            }
             const tabId = t.currentTabId;
             t.currentRow = null;
             t.currentTabId = null;
@@ -1020,82 +1013,79 @@ async function resumePublishTask() {
     // ① 在进入串行队列【之前】捕获停止代次：等待锁也是本次操作等待的一部分
     const epochAtRequest = publishStopEpoch;
     return withPublishLock(async () => {
-    // ② 等待锁期间收到更晚的停止 → 拒绝，且绝不清除它
-    if (publishStoppedSince(epochAtRequest)) {
-        notifyAssistant('publishResumeRejected', { message: '排队期间收到停止请求，未继续' });
-        return { ok: false, message: '排队期间收到停止请求，未继续' };
-    }
-    const t = await loadPublishTask();
-    if (!t) { notifyAssistant('publishResumeRejected', { message: '没有可继续的发品任务' }); return { ok: false, message: '没有可继续的发品任务' }; }
-    if (t.state === 'running') { notifyAssistant('publishResumeRejected', { message: '任务正在运行中' }); return { ok: false, message: '任务正在运行中' }; }
-    if (t.remaining.length === 0) { notifyAssistant('publishResumeRejected', { message: '队列已空' }); return { ok: false, message: '队列已空' }; }
+        // ② 等待锁期间收到更晚的停止 → 拒绝，且绝不清除它
+        if (publishStoppedSince(epochAtRequest)) {
+            notifyAssistant('publishResumeRejected', { message: '排队期间收到停止请求，未继续' });
+            return { ok: false, message: '排队期间收到停止请求，未继续' };
+        }
+        const t = await loadPublishTask();
+        if (!t) { notifyAssistant('publishResumeRejected', { message: '没有可继续的发品任务' }); return { ok: false, message: '没有可继续的发品任务' }; }
+        if (t.state === 'running') { notifyAssistant('publishResumeRejected', { message: '任务正在运行中' }); return { ok: false, message: '任务正在运行中' }; }
+        if (t.remaining.length === 0) { notifyAssistant('publishResumeRejected', { message: '队列已空' }); return { ok: false, message: '队列已空' }; }
 
-    // 继续 = 当前产品重新发一遍：关闭上次未完成的页面并复位当前行（行未 shift，仍是 remaining[0]）
-    if (t.currentRow !== null) {
-        const oldTabId = t.currentTabId;
-        t.currentRow = null;
-        t.currentTabId = null;
-        t.currentStartedAt = 0;
-        t.currentRowRetries = 0;
-        t.currentRowFailure = '';
-        t.resourceBlockDetail = '';
-        if (oldTabId !== null && oldTabId !== undefined) {
-            try { await chrome.tabs.remove(oldTabId); } catch (_) {}
+        // ③ 合法性检查全部通过 → 才允许解除"本请求开始前"的旧停止
+        if (!beginPublishRunIntentFrom(epochAtRequest)) {
+            notifyAssistant('publishResumeRejected', { message: '排队期间收到停止请求，未继续' });
+            return { ok: false, message: '排队期间收到停止请求，未继续' };
+        }
+
+        // 文件一致性：继续前必须与任务绑定文件一致（空 fileKey 也是合法绑定值）
+        if (taskFileKey(t) !== getFilePrefix()) {
+            const d = `当前文件与任务绑定文件不一致（任务 ${taskFileKey(t) || '(无文件名)'} / 当前 ${getFilePrefix() || '(无文件名)'}）`;
+            await pausePublishTaskLocked('fileSwitch', d);
+            notifyAssistant('publishResumeRejected', { message: d });
+            return { ok: false, message: d };
+        }
+
+        // 继续前同步最新设置（每批款数 / 行超时），使界面上改的批次真正生效
+        const s = await getPublishSettings();
+        t.batchSize = s.batchSize;
+        t.rowTimeoutMs = s.rowTimeoutMs;
+
+        // 设置读取期间若收到停止请求 → 保持暂停，不继续（不覆盖本请求开始后新到达的停止）
+        if (publishStoppedSince(epochAtRequest)) {
+            notifyAssistant('publishResumeRejected', { message: '已收到停止请求，未继续' });
+            return { ok: false, message: '已收到停止请求，未继续' };
+        }
+
+        // 失败仍暂停；用户点击继续表示已人工接管。只结束等待，不伪造保存/复查成功。
+        const failedRow = t.currentRow !== null && (rowFailureOf(t) || t.pauseReason === 'review_required');
+        if (failedRow) {
+            if (Number(t.remaining[0]) !== Number(t.currentRow)) {
+                return { ok: false, message: '当前行与队首不符，拒绝推进以免丢行' };
+            }
+            const row = t.currentRow;
+            t.remaining.shift();
+            t.skippedRows = [...new Set([...(t.skippedRows || []), row])];
+            // 保留原商品页及保存证明供人工核对，旧页迟到的完成消息会被当前行/标签守卫拒绝。
+            t.currentRow = null;
+            t.currentTabId = null;
+            t.currentStartedAt = 0;
+            t.currentRowRetries = 0;
+            t.currentRowFailure = '';
+            t.resourceBlockDetail = '';
+            delete t.pendingClose;
+            await appendPublishLog({ level: 'manualContinue', row, msg: '人工接管当前行，继续下一件；未标记自动通过' });
+        }
+
+        t.state = t.remaining.length ? 'running' : 'done';
+        t.pauseReason = '';
+        t.pauseDetail = '';
+        // 当前仍有在填页面：只恢复等待该标签，不重置批次、不开新页
+        if (t.currentRow === null) {
+            t.batchFilled = 0;      // 新一批
+            t.batchFilledDone = 0;
         }
         await savePublishTask(t);
-    }
-
-    // ③ 合法性检查全部通过 → 才允许解除"本请求开始前"的旧停止
-    if (!beginPublishRunIntentFrom(epochAtRequest)) {
-        notifyAssistant('publishResumeRejected', { message: '排队期间收到停止请求，未继续' });
-        return { ok: false, message: '排队期间收到停止请求，未继续' };
-    }
-
-    // 继续前重新检查页面数量上限
-    const g = await checkPublishResources(true);
-    if (!g.ok) {
-        const detail = g.reasons.map(x => x.detail).join('；');
-        await pauseForResourceLocked(g.reasons[0].reason, detail);   // 只更新资源原因，不动行失效事实
-        notifyAssistant('publishResumeRejected', { message: '资源条件不满足：' + detail });
-        return { ok: false, message: '资源条件不满足：' + detail };
-    }
-
-    // 文件一致性：继续前必须与任务绑定文件一致（空 fileKey 也是合法绑定值）
-    if (taskFileKey(t) !== getFilePrefix()) {
-        const d = `当前文件与任务绑定文件不一致（任务 ${taskFileKey(t) || '(无文件名)'} / 当前 ${getFilePrefix() || '(无文件名)'}）`;
-        await pausePublishTaskLocked('fileSwitch', d);
-        notifyAssistant('publishResumeRejected', { message: d });
-        return { ok: false, message: d };
-    }
-
-    // 继续前同步最新设置（每批款数 / 行超时），使界面上改的批次真正生效
-    const s = await getPublishSettings();
-    t.batchSize = s.batchSize;
-    t.rowTimeoutMs = s.rowTimeoutMs;
-
-    // 设置读取期间若收到停止请求 → 保持暂停，不继续（不覆盖本请求开始后新到达的停止）
-    if (publishStoppedSince(epochAtRequest)) {
-        notifyAssistant('publishResumeRejected', { message: '已收到停止请求，未继续' });
-        return { ok: false, message: '已收到停止请求，未继续' };
-    }
-
-    t.state = 'running';
-    t.pauseReason = '';
-    t.pauseDetail = '';
-    // 当前仍有在填页面：只恢复等待该标签，不重置批次、不开新页
-    if (t.currentRow === null) {
-        t.batchFilled = 0;      // 新一批
-        t.batchFilledDone = 0;
-    }
-    await savePublishTask(t);
-    await appendPublishLog({ level: 'resume', row: t.currentRow, pages: g.pages });
-    ensurePublishTick();
-    notifyAssistant('publishResumed', { remaining: t.remaining.length, batchSize: t.batchSize, waitingCurrent: t.currentRow !== null });
-    await broadcastPublishState();
-    if (t.currentRow === null) {
-        await processPublishQueueLocked();
-    }
-    return { ok: true };
+        await appendPublishLog({ level: 'resume', row: t.currentRow, pages: await countTargetTabs() });
+        if (t.state === 'done') stopPublishTick();
+        else ensurePublishTick();
+        notifyAssistant('publishResumed', { remaining: t.remaining.length, batchSize: t.batchSize, waitingCurrent: t.currentRow !== null });
+        await broadcastPublishState();
+        if (t.currentRow === null) {
+            await processPublishQueueLocked();
+        }
+        return { ok: true };
     });
 }
 
@@ -1128,6 +1118,10 @@ async function publishTickOnce() {
         // 当前行超时：自动跳过该行并继续，不再整批暂停。
         // 真机两次事故（13 小时 / 11 小时）：某行流程无声中断 → 队列等超时 → 整批挂起。
         if (t.currentRow !== null && t.currentStartedAt && Date.now() - t.currentStartedAt > t.rowTimeoutMs) {
+            if (t.singlePage) {
+                await pauseForRowFailureLocked('rowTimeout', `第 ${t.currentRow} 行超时，单页模式保留当前页，不跳过`);
+                return;
+            }
             const saved = (await getVerifiedSavedMap(taskFileKey(t)))[t.currentRow];
             if (saved?.reviewPending === true) {
                 await pausePublishTaskLocked('review_required', `第 ${t.currentRow} 行仍待保存后复查，超时不跳过、不重填，原草稿保留`);
@@ -1148,10 +1142,6 @@ async function publishTickOnce() {
                 return;
             }
         }
-        const g = await checkPublishResources();
-        if (!g.ok) {
-            await pauseForResourceLocked(g.reasons[0].reason, g.reasons.map(x => x.detail).join('；'));
-        }
     });
 }
 
@@ -1171,7 +1161,7 @@ async function processPublishQueueLocked() {
     // 本批已开页数达上限 → 暂停，等用户主动继续（不因关页/保存自动继续）
     // 本批「填满」才暂停（用已填完数，不是已开页数）：这样暂停时当前套已完成，
     // 点继续自然从下一套开始，不会重上最后一款。
-    if ((t.batchFilledDone || 0) >= t.batchSize) {
+    if (!t.singlePage && (t.batchFilledDone || 0) >= t.batchSize) {
         await pausePublishTaskLocked('batch', `本批已填满 ${t.batchFilledDone}/${t.batchSize} 套，剩 ${t.remaining.length} 款；点「继续」从下一套开始`);
         return;
     }
@@ -1184,7 +1174,6 @@ async function processPublishQueueLocked() {
         else await pauseForResourceLocked(pre.reason, pre.detail);
         return;
     }
-    const g = pre.g;
 
     // 开页前重读状态：停止/文件切换若在资源检查期间到达，不得用旧快照开页
     const t2 = await loadPublishTask();
@@ -1234,8 +1223,7 @@ async function processPublishQueueLocked() {
     await appendPublishLog({
         level: 'open', row: rowNum, tabId: tab.id, state: t2.state,
         batchOpened: t2.batchFilled, filled: t2.filledCount, remain: t2.remaining.length,
-        pages: g.pages, physMB: g.mem.physAvailableMB, commitFreeMB: g.mem.commitFreeMB,
-        commitUsedPct: g.mem.commitUsedPct, sampledAt: g.mem.sampledAt
+        pages: await countTargetTabs()
     });
     await broadcastPublishState();
 }
@@ -1247,92 +1235,113 @@ function processPublishQueue() {
 // ---------- 收到「填写完成」：校验来源后推进 ----------
 // 只接受当前任务 + 当前行 + 当前标签；重复/旧任务/乱序/其他标签一律拒绝
 async function onPublishFilled(senderTabId, senderFrameId, msg) {
-    return withPublishLock(async () => {
-        const t = await loadPublishTask();
-        if (!t) return { ok: false, message: '没有进行中的发品任务' };
-        const row = parseInt(msg.row, 10);
+    return withPublishLock(() => onPublishFilledLocked(senderTabId, senderFrameId, msg));
+}
+// 仅供已持有队列锁的完成/恢复入口调用，避免恢复时重复获取同一把锁。
+async function onPublishFilledLocked(senderTabId, senderFrameId, msg) {
+    const t = await loadPublishTask();
+    if (!t) return { ok: false, message: '没有进行中的发品任务' };
+    const row = parseInt(msg.row, 10);
 
-        // 严格校验：taskId 必填且严格相等；senderTabId 必须有效且等于当前标签；须为顶层框架
-        if (!msg.taskId || typeof msg.taskId !== 'string' || msg.taskId !== t.taskId) {
-            return { ok: false, message: '任务标识缺失或不匹配，已拒绝' };
-        }
-        if (senderTabId === undefined || senderTabId === null || senderTabId !== t.currentTabId) {
-            return { ok: false, message: '非当前标签的消息，已拒绝' };
-        }
-        if (senderFrameId !== undefined && senderFrameId !== null && senderFrameId !== 0) {
-            return { ok: false, message: '非顶层框架消息，已拒绝' };
-        }
-        if (row !== t.currentRow) return { ok: false, message: `行号不匹配（当前 ${t.currentRow}），已拒绝` };
-        // 队列首行一致性：shift() 会删队列头部，若首行不是本行就会删错行（该行既不在待填也不在已完成，
-        // 等于静默丢行，且后续 remaining[0] 永远对不上 currentRow → 任务卡死）。此校验必须在任何状态修改之前。
-        if (!Array.isArray(t.remaining) || t.remaining.length === 0 || Number(t.remaining[0]) !== Number(row)) {
-            return { ok: false, message: `队列首行 ${t.remaining && t.remaining[0]} 与 ${row} 不一致，已拒绝（防止删错行）` };
-        }
+    // 严格校验：taskId 必填且严格相等；senderTabId 必须有效且等于当前标签；须为顶层框架
+    if (!msg.taskId || typeof msg.taskId !== 'string' || msg.taskId !== t.taskId) {
+        return { ok: false, message: '任务标识缺失或不匹配，已拒绝' };
+    }
+    if (senderTabId === undefined || senderTabId === null || senderTabId !== t.currentTabId) {
+        return { ok: false, message: '非当前标签的消息，已拒绝' };
+    }
+    if (senderFrameId !== undefined && senderFrameId !== null && senderFrameId !== 0) {
+        return { ok: false, message: '非顶层框架消息，已拒绝' };
+    }
+    if (row !== t.currentRow) return { ok: false, message: `行号不匹配（当前 ${t.currentRow}），已拒绝` };
+    // 队列首行一致性：shift() 会删队列头部，若首行不是本行就会删错行（该行既不在待填也不在已完成，
+    // 等于静默丢行，且后续 remaining[0] 永远对不上 currentRow → 任务卡死）。此校验必须在任何状态修改之前。
+    if (!Array.isArray(t.remaining) || t.remaining.length === 0 || Number(t.remaining[0]) !== Number(row)) {
+        return { ok: false, message: `队列首行 ${t.remaining && t.remaining[0]} 与 ${row} 不一致，已拒绝（防止删错行）` };
+    }
 
-        // 新闭环行必须有匹配的最终复查证据；旧/迟到的填写完成消息不能越过闸门。
-        const reviewRecord = (await getVerifiedSavedMap(taskFileKey(t)))[row];
-        if (reviewRecord?.reviewPending === true && reviewRecord.taskId === t.taskId) {
-            return { ok: false, message: '当前商品仍待保存后复查，不接受迟到的填写完成或页2失败消息' };
-        }
-        if (msg.failed !== true && reviewRecord?.reviewCycleId
-            && (reviewRecord.reviewPending === true || reviewRecord.reviewPassed !== true
-                || (!msg.skipped && reviewRecord.taskId === t.taskId
-                    && (msg.reviewCycle?.cycleId !== reviewRecord.reviewCycleId || msg.reviewCycle?.attempt !== reviewRecord.reviewAttempt)))) {
-            return { ok: false, message: '保存后复查未通过或证据不匹配，当前行不推进' };
-        }
+    // 新闭环行必须有匹配的最终复查证据；旧/迟到的填写完成消息不能越过闸门。
+    const reviewRecord = (await getVerifiedSavedMap(taskFileKey(t)))[row];
+    if (reviewRecord?.reviewPending === true && reviewRecord.taskId === t.taskId) {
+        return { ok: false, message: '当前商品仍待保存后复查，不接受迟到的填写完成或页2失败消息' };
+    }
+    if (msg.failed !== true && reviewRecord?.reviewCycleId
+        && (reviewRecord.reviewPending === true || reviewRecord.reviewPassed !== true
+            || (!msg.skipped && reviewRecord.taskId === t.taskId
+                && (msg.reviewCycle?.cycleId !== reviewRecord.reviewCycleId || msg.reviewCycle?.attempt !== reviewRecord.reviewAttempt)))) {
+        return { ok: false, message: '保存后复查未通过或证据不匹配，当前行不推进' };
+    }
 
-        // 已保存过的行被页3 跳过重填：单独记账，不冒充"已填"。
-        // 旧行为把它算进 filledCount/filledRows，于是一批全跳过时面板显示"已填 100/100 · 待保存 0"，
-        // 实际 0 份草稿。skip 只推进队列，填/保存两类计数都不动。
-        // 页2 中止（类目失败/点了不跳转/没有发布按钮）也走这条消息：按"跳过"记账，
-        // 不算已填，但要推进队列，避免再等 10 分钟超时（真机卡过 3 分钟+）。
-        const isSkipped = msg.skipped === true || msg.failed === true;
-        const skipNote = msg.failed === true ? ('page2-abort:' + String(msg.note || '')) : '';
-
-        // 记录填写完成。暂停中也接受：当前页的有效完成必须入账，只是不自动开新页。
-        const wasPaused = t.state === 'paused';
-        t.remaining.shift();
-        if (isSkipped) {
-            if (!Array.isArray(t.skippedRows)) t.skippedRows = [];
-            if (!t.skippedRows.some(r => Number(r) === Number(row))) t.skippedRows.push(row);
-            // 页2 中止（failed）也占用了本批的一个名额，和用户手动跳过保持一致，
-            // 否则 batchFilledDone 不涨 → 「本批填满即暂停」的闸门被静默绕过。
-            if (msg.failed === true) t.batchFilledDone = (t.batchFilledDone || 0) + 1;
-        } else {
-            t.filledCount += 1;
-            if (!Array.isArray(t.filledRows)) t.filledRows = [];
-            t.filledRows.push(row);
-            t.batchFilledDone = (t.batchFilledDone || 0) + 1;
+    // 已保存过的行被页3 跳过重填：单独记账，不冒充"已填"。
+    // 旧行为把它算进 filledCount/filledRows，于是一批全跳过时面板显示"已填 100/100 · 待保存 0"，
+    // 实际 0 份草稿。skip 只推进队列，填/保存两类计数都不动。
+    // 旧模式将页2中止按跳过记账，避免干等超时；单页模式在下方暂停并保留当前行。
+    const isSkipped = msg.skipped === true || msg.failed === true;
+    if (t.singlePage) {
+        if (msg.failed === true) {
+            await pauseForRowFailureLocked('page2Failed', String(msg.note || '页2处理失败，保留当前页'));
+            return { ok: false, message: '单页模式已暂停，当前商品未跳过' };
         }
-        t.currentRow = null;
-        t.currentTabId = null;
-        t.currentStartedAt = 0;
-        t.currentRowRetries = 0;   // 该行已入账，重试计数归零
-        t.currentRowFailure = '';  // 行已成功填写，失效状态清除
-        t.resourceBlockDetail = '';
+        if (!PoloSinglePage.matchesReview(reviewRecord, t.taskId, msg.reviewCycle)) {
+            await pauseForRowFailureLocked('review_required', '缺少保存及最终复查证据，保留当前页');
+            return { ok: false, message: '复查未完成，不关页、不推进' };
+        }
+        // 必须先持久化再关页：后台在关页后重启，也能恢复记账而不重新填入。
+        t.pendingClose = { row, taskId: t.taskId, reviewCycle: msg.reviewCycle, skipped: !!msg.skipped };
         await savePublishTask(t);
-        await appendPublishLog({ level: isSkipped ? 'skipped' : 'filled', row, msg: skipNote || (isSkipped ? 'skipped' : 'filled'), skipped: isSkipped, filled: t.filledCount, remain: t.remaining.length, batchFilled: t.batchFilledDone, paused: wasPaused });
-
-        if (t.remaining.length === 0) {
-            t.state = 'done';
-            t.pauseReason = '';
-            t.pauseDetail = '';
-            await savePublishTask(t);
-            stopPublishTick();
-            await appendPublishLog({ level: 'done', filled: t.filledCount, skipped: (t.skippedRows || []).length, total: t.total });
-            notifyAssistant('publishAllFilled', { filled: t.filledCount, skipped: (t.skippedRows || []).length, total: t.total });
-            await broadcastPublishState();
-            return { ok: true, done: true, skipped: isSkipped };
+        const closed = await PoloSinglePage.closeVerified(chrome.tabs, senderTabId, reviewRecord, chrome.debugger);
+        await appendPublishLog({ level: 'closeVerifiedPage', row, tabId: senderTabId, ...closed });
+        if (!closed.ok) {
+            await pauseForRowFailureLocked('closeFailed', closed.error);
+            return { ok: false, message: closed.error };
         }
+    }
+    const skipNote = msg.failed === true ? ('page2-abort:' + String(msg.note || '')) : '';
 
-        notifyAssistant('publishFilledAck', { row, skipped: isSkipped, filled: t.filledCount, total: t.total, remaining: t.remaining.length });
+    // 记录填写完成。暂停中也接受：当前页的有效完成必须入账，只是不自动开新页。
+    const wasPaused = t.state === 'paused';
+    t.remaining.shift();
+    if (isSkipped) {
+        if (!Array.isArray(t.skippedRows)) t.skippedRows = [];
+        if (!t.skippedRows.some(r => Number(r) === Number(row))) t.skippedRows.push(row);
+        // 页2 中止（failed）也占用了本批的一个名额，和用户手动跳过保持一致，
+        // 否则 batchFilledDone 不涨 → 「本批填满即暂停」的闸门被静默绕过。
+        if (msg.failed === true) t.batchFilledDone = (t.batchFilledDone || 0) + 1;
+    } else {
+        t.filledCount += 1;
+        if (!Array.isArray(t.filledRows)) t.filledRows = [];
+        t.filledRows.push(row);
+        t.batchFilledDone = (t.batchFilledDone || 0) + 1;
+    }
+    t.currentRow = null;
+    delete t.pendingClose;
+    t.currentTabId = null;
+    t.currentStartedAt = 0;
+    t.currentRowRetries = 0;   // 该行已入账，重试计数归零
+    t.currentRowFailure = '';  // 行已成功填写，失效状态清除
+    t.resourceBlockDetail = '';
+    await savePublishTask(t);
+    await appendPublishLog({ level: isSkipped ? 'skipped' : 'filled', row, msg: skipNote || (isSkipped ? 'skipped' : 'filled'), skipped: isSkipped, filled: t.filledCount, remain: t.remaining.length, batchFilled: t.batchFilledDone, paused: wasPaused });
+
+    if (t.remaining.length === 0) {
+        t.state = 'done';
+        t.pauseReason = '';
+        t.pauseDetail = '';
+        await savePublishTask(t);
+        stopPublishTick();
+        await appendPublishLog({ level: 'done', filled: t.filledCount, skipped: (t.skippedRows || []).length, total: t.total });
+        notifyAssistant('publishAllFilled', { filled: t.filledCount, skipped: (t.skippedRows || []).length, total: t.total });
         await broadcastPublishState();
-        // 只在运行中自动开下一款；暂停状态保持暂停（等用户主动继续）
-        if (!wasPaused) {
-            await processPublishQueueLocked();
-        }
-        return { ok: true, remaining: t.remaining.length };
-    });
+        return { ok: true, done: true, skipped: isSkipped };
+    }
+
+    notifyAssistant('publishFilledAck', { row, skipped: isSkipped, filled: t.filledCount, total: t.total, remaining: t.remaining.length });
+    await broadcastPublishState();
+    // 只在运行中自动开下一款；暂停状态保持暂停（等用户主动继续）
+    if (!wasPaused) {
+        await processPublishQueueLocked();
+    }
+    return { ok: true, remaining: t.remaining.length };
 }
 
 // ---------- 单行重试 / 明确跳过（用户主动触发） ----------
@@ -1352,6 +1361,10 @@ async function retryPublishRow() {
         if (t.state === 'running') return { ok: false, message: '任务正在运行，不能重试' };
         if (t.state !== 'paused') return { ok: false, message: '当前状态不可重试' };
         if (t.currentRow === null) return { ok: false, message: '当前没有待重试的行' };
+        if (t.singlePage && t.pendingClose) return onPublishFilledLocked(t.currentTabId, 0, t.pendingClose);
+        if (t.singlePage && await PoloSinglePage.hasOpenTab(chrome.tabs, t.currentTabId)) {
+            return { ok: false, message: '当前商品页仍存在，保留已有内容，不重开当前行' };
+        }
         const pendingReview = (await getVerifiedSavedMap(taskFileKey(t)))[t.currentRow];
         if (pendingReview?.reviewPending === true) {
             return { ok: false, message: '当前行已有待复查草稿，请恢复原商品页核对；不重开发品页整页重填', itemId: pendingReview.itemId || '' };
@@ -1433,6 +1446,10 @@ async function skipCurrentRowLocked() {
         const t = await loadPublishTask();
         if (!t) return { ok: false, message: '没有发品任务' };
         if (t.currentRow === null) return { ok: false, message: '当前没有可跳过的行' };
+        // 单页模式保留异常现场；用户关闭原页后才允许明确跳过。
+        if (t.singlePage && await PoloSinglePage.hasOpenTab(chrome.tabs, t.currentTabId)) {
+            return { ok: false, message: '请先处理当前商品，或手动关闭该页后再跳过；不同时打开下一件' };
+        }
         const row = t.currentRow;
         // 与 onPublishFilled 同一条守卫：shift() 删的是队列头部，首行不是当前行就会删错行
         // （该行既不在待填也不在已跳过 → 静默丢行，后续 remaining[0] 永远对不上 currentRow）。
@@ -1443,6 +1460,8 @@ async function skipCurrentRowLocked() {
         t.remaining.shift();
         if (!Array.isArray(t.skippedRows)) t.skippedRows = [];
         t.skippedRows.push(row);
+        // 用户放弃原行后，原关页事务也必须作废，不能被下一行的恢复入口重用。
+        delete t.pendingClose;
         // 跳过也算本批处理完一套：保持「已开 / 已处理」两个计数一致，避免显示「已开 51/50」
         t.batchFilledDone = (t.batchFilledDone || 0) + 1;
         t.currentRow = null;
@@ -3586,6 +3605,7 @@ async function handleSharedAction(request, sendResponse, sender) {
                 filledCount: 0,
                 filledRows: [],
                 skippedRows: [],
+                singlePage: request.singlePage === true,
                 batchSize: s.batchSize,
                 batchFilled: 0,
                 batchFilledDone: 0,
@@ -3993,7 +4013,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                 return { ok: false, error: '非当前商品复查，不改变队列' };
             }
             // 与用户“停止并关页”分开；保留当前标签及未保存内容，防超时重新整页填入。
-            await pausePublishTaskLocked('review_required', String(request.reason || '保存后复查未完成').slice(0, 300));
+            await pauseForRowFailureLocked('review_required', String(request.reason || '保存后复查未完成').slice(0, 300));
             return { ok: true };
         }).then(sendResponse).catch(e => sendResponse({ ok: false, error: e.message }));
         return true;

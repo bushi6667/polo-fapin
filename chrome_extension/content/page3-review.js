@@ -61,29 +61,47 @@
         return [...doc.querySelectorAll('div,section,aside')]
             .filter(e => !e.closest('#polo-helper-panel') && e.textContent.includes('商品质量助手') && e.textContent.length < 400 && (!e.getBoundingClientRect || e.getBoundingClientRect().height > 0))
             .sort((a,b) => a.textContent.length - b.textContent.length)
-            .find(e => [...e.querySelectorAll('button,a,[role="button"],span,div')].some(b => /^(质量检测|重新检测)$/.test(b.textContent.trim())));
+            .find(e => /检测中|正在检测|检测进行中/.test(e.textContent)
+                || [...e.querySelectorAll('button,a,[role="button"],span,div')].some(b => /^(质量检测|重新检测)$/.test(b.textContent.trim())));
     }
-    // 重新检测不能立即接受点击前的旧分数；必须观察检测中状态或分数改变。
+    // 已在检测就等待，不把禁用的“检测中”按钮误判为缺失；点击后不接受旧分数。
     async function detectQuality(doc, click, options = {}) {
-        const wait = options.wait || (ms => new Promise(r => setTimeout(r,ms)));
-        const before = score(doc);
-        const card = qualityCard(doc);
-        const button = card && [...card.querySelectorAll('button,a,[role="button"],span,div')]
-            .find(e => /^(质量检测|重新检测)$/.test(e.textContent.trim()) && e.getBoundingClientRect().height > 0);
-        if (!button) throw Error('未找到商品质量助手的检测按钮，请手动检测后重试');
-        let changed = before === null;
+        const wait = options.wait || (ms => new Promise(resolve => setTimeout(resolve, ms)));
+        let before = null;
+        const isBusy = card => !!card && /检测中|正在检测|检测进行中/.test(card.textContent);
+        let clicked = false, changed = false, sawBusy = false;
+        const initialCard = qualityCard(doc);
         const observer = typeof MutationObserver !== 'undefined' ? new MutationObserver(() => {
-            if (score(doc) === null || /检测中|正在检测|检测进行中/.test(card.textContent)) changed = true;
+            const card = qualityCard(doc);
+            if (isBusy(card)) { sawBusy = true; changed = true; }
+            if (clicked && score(doc) === null) changed = true;
         }) : null;
-        observer?.observe(card,{subtree:true,childList:true,characterData:true,attributes:true});
+        // 平台可能整体替换卡片，优先观察稳定的文档根节点。
+        if (doc.documentElement || initialCard) {
+            observer?.observe(doc.documentElement || initialCard,
+                { subtree: true, childList: true, characterData: true, attributes: true });
+        }
         try {
-            await click(button);
-            for (let i=0;i<(options.attempts || 60);i++) {
+            for (let i = 0; i < (options.attempts || 120); i++) {
+                const card = qualityCard(doc), busy = isBusy(card), current = score(doc);
+                if (busy) { sawBusy = true; changed = true; }
+                if (current !== null && !busy && (sawBusy || (clicked && (changed || current !== before)))) return current;
+                if (!busy && !clicked) {
+                    const button = card && [...card.querySelectorAll('button,a,[role="button"],span,div')]
+                        .find(element => /^(质量检测|重新检测)$/.test(element.textContent.trim())
+                            && element.getBoundingClientRect().height > 0 && !element.disabled
+                            && element.getAttribute?.('aria-disabled') !== 'true');
+                    if (button) {
+                        // 卡片可能在等待期间才加载，旧分数应以点击瞬间为准。
+                        before = current;
+                        clicked = true;
+                        changed = before === null;
+                        await click(button);
+                    }
+                }
                 await wait(500);
-                const current = score(doc), busy = /检测中|正在检测|检测进行中/.test(card.textContent);
-                if (current === null || busy) changed = true;
-                if (current !== null && !busy && (changed || current !== before)) return current;
             }
+            if (!clicked && !sawBusy) throw Error('未找到商品质量助手的检测按钮，请手动检测后重试');
             throw Error('质量检测超时，未能确认新结果；不采用旧分数');
         } finally { observer?.disconnect(); }
     }

@@ -110,7 +110,7 @@ async function abortRow(reason, detail) {
             } catch (e) { resolve({ ok: false, message: e.message }); }
         });
         if (!resp || resp.ok !== true) {
-            log('⚠️ 中止信号未被队列接受（' + ((resp && resp.message) || '无响应') + '），本行将走超时跳过', 'warn');
+            log('⚠️ 中止信号未被队列接受（' + ((resp && resp.message) || '无响应') + '），当前行保留状态请以队列面板为准', 'warn');
         }
     } catch (e) { log('⚠️ 中止信号发送失败: ' + e.message, 'warn'); }
 }
@@ -199,7 +199,7 @@ async function autoFillPage2(product) {
         log('✗ 类目选择失败: ' + (catResult.error || '未知错误'), 'error');
         // 真机：类目没选中还去点发布 → 平台拦下 → 页面停在原页，日志却打「正在跳转」，
         // 队列只能干等 10 分钟。这里直接中止并给队列一个明确信号。
-        await abortRow('page2-category-failed', '类目选择失败，已跳过本行');
+        await abortRow('page2-category-failed', '类目选择失败，本行中止');
         return;
     }
 
@@ -230,7 +230,7 @@ async function autoFillPage2(product) {
         }
         
         if (!publishBtn) {
-            log('⚠️ 未找到发布按钮，已跳过本行', 'warn');
+            log('⚠️ 未找到发布按钮，本行中止', 'warn');
             await abortRow('page2-no-publish-btn', '未找到发布按钮');
             return;
         }
@@ -263,7 +263,7 @@ async function autoFillPage2(product) {
         if (jumped) {
             log('✅ 已跳转页3', 'success');
         } else {
-            log('✗ 两次点击都未跳转页3，已跳过本行（请检查页面校验提示）', 'error');
+            log('✗ 两次点击都未跳转页3，本行中止（请检查页面校验提示）', 'error');
             await abortRow('page2-jump-failed', '点发布后未跳转');
         }
     } else {
@@ -402,23 +402,11 @@ async function loadBatchProduct(rowNum) {
             updateProductInfo(currentProduct);
             log('✓ 从批量数据加载产品: 行' + rowNum, 'success');
             if (resp.autoFillAllowed === false) {
-                log('该页已保存或产品页身份不匹配，不自动重填', 'info');
-                // 必须给队列一个完成信号，否则它一直等这一行 → 超时暂停。
-                // 真机事故：09:59 停在这里，队列卡了 13 小时（pauseReason=rowTimeout）。
-                try {
-                    const r = await sendMessageRetry({
-                        action: 'publishFilled',
-                        row: rowNum,
-                        taskId: (function () {
-                            try { return new URLSearchParams(window.location.search).get('task') || null; } catch (e) { return null; }
-                        })(),
-                        skipped: true,
-                        note: 'skip-already-saved'
-                    });
-                    log('已上报跳过（该行不再等待）: ' + ((r && (r.message || r.ok)) || 'ok'), 'info');
-                } catch (e) {
-                    log('上报跳过失败: ' + e.message, 'warn');
-                }
+                // 后台拒绝重填不能冒充成功。失败行由用户点击“继续”后移出等待队列。
+                log('当前页不允许自动重填；保留当前行，请在助手中点击继续处理下一件', 'warn');
+                await sendMessageRetry({ action: 'holdPublishReview', row: rowNum,
+                    taskId: currentProduct._publishTaskId,
+                    reason: '页2不允许自动重填，等待人工接管后继续下一件' });
                 return true;
             }
             

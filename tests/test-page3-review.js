@@ -159,6 +159,36 @@ const doc = text => ({querySelectorAll:()=>[{textContent:text,closest:()=>null}]
     assert.equal(clicks,1);
     await assert.rejects(detect(qualityDoc,async()=>{},{wait:async()=>{},attempts:2}),/超时/);
     await assert.rejects(detect({querySelectorAll:()=>[]},async()=>{},{wait:async()=>{},attempts:2}),/未找到/);
+    // 已在检测：无可点击按钮也应等待，不能触发重存或误报按钮缺失。
+    qualityText = '商品质量助手 检测中';
+    let waits = 0;
+    assert.equal(await detect(qualityDoc, async () => { throw Error('检测中不能点击'); }, {
+        attempts: 4, wait: async () => { if (++waits === 2) qualityText = '商品质量助手 4.9'; }
+    }), 4.9);
+    assert.equal(waits, 2);
+    qualityText = '商品质量助手 检测中';
+    await assert.rejects(detect(qualityDoc, async () => { throw Error('不能点击'); }, {
+        attempts: 2, wait: async () => {}
+    }), /质量检测超时/);
+    // 入口延迟出现且卡片整体替换：每轮重新定位，并只点击一次。
+    let liveCard = null, delayedClicks = 0, delayedWaits = 0;
+    const delayedDoc = { querySelectorAll: () => liveCard ? [liveCard] : [] };
+    qualityText = '商品质量助手 点击进行检测';
+    assert.equal(await detect(delayedDoc, async () => {
+        delayedClicks++;
+        liveCard = { ...card, textContent: '商品质量助手 检测中' };
+    }, { attempts: 5, wait: async () => {
+        delayedWaits++;
+        if (delayedWaits === 1) liveCard = card;
+        if (delayedWaits === 3) liveCard = { ...card, textContent: '商品质量助手 5.0' };
+    } }), 5);
+    assert.equal(delayedClicks, 1);
+    liveCard = null;
+    qualityText = '商品质量助手 4.9';
+    await assert.rejects(detect(delayedDoc, async () => {}, {
+        attempts: 4, wait: async () => { liveCard = card; }
+    }), /质量检测超时/, '晚出现的旧分数不能充当本次检测结果');
+
     // 箱规守卫：只有物流证明为空才拦截；控件未定位(unknown)不得误拦，且必须保持 missingOnly。
     const measureCol = (name, value) => ({ querySelector: sel => sel === '.next-row:first-child' ? { textContent: name } : { value } });
     const measureArea = { getBoundingClientRect: () => ({ height: 100 }), querySelectorAll: () => [measureCol('长', '16'), measureCol('宽', '16'), measureCol('高', '4')] };

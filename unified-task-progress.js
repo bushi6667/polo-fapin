@@ -128,26 +128,34 @@
         publishImage = state.phase === 'idle' ? null : { ...state, at: Date.now() };
         reset(publish); renderPublish();
     };
-    const publishState = () => { try { return typeof lastPublishState !== 'undefined' ? lastPublishState : null; } catch (_) { return null; } };
+    // 切换Excel只隐藏不属于当前文件的任务，不取消后台任务或清除保存记录。
+    const publishState = () => {
+        try {
+            const state = typeof lastPublishState !== 'undefined' ? lastPublishState : null;
+            return state && state.fileKey === currentFileKey() && !['idle', 'done'].includes(state.state) ? state : null;
+        } catch (_) { return null; }
+    };
+    const activePublishImage = () => publishImage && publishImage.fileKey === currentFileKey()
+        && Date.now() - publishImage.at < 120000 && !['completed', 'idle'].includes(publishImage.phase);
     function publishKind() {
         const pub = publishState();
-        if (publishImage && Date.now() - publishImage.at < 120000 && publishImage.phase !== 'completed') return 'publishImage';
-        if (pub && pub.state !== 'idle') return 'publish';
+        if (activePublishImage()) return 'publishImage';
+        if (pub) return 'publish';
         return '';
     }
     function renderPublish() {
         if (publish.recycled) { publish.panel.style.display = 'none'; if (!publishKind()) reset(publish); return; }
         const pub = publishState();
         let title = '', done = 0, total = 0, current = ''; const actions = [];
-        if (publishImage && Date.now() - publishImage.at < 120000 && publishImage.phase !== 'completed') {
+        if (activePublishImage()) {
             title = '批量发品 · ' + ({ preparing: '正在准备图片', compressing: '正在压缩图片', uploading: '正在上传图片', error: '图片处理失败' }[publishImage.phase] || '处理中');
             done = publishImage.done || 0; total = publishImage.total || 0; current = publishImage.rowNum ? '行' + publishImage.rowNum : '';
-            if (pub && pub.state !== 'idle' && pub.state !== 'done') actions.push([pub.state === 'running' ? '⏸ 暂停' : '▶ 继续', () => togglePublishRun()]);
-        } else if (pub && pub.state !== 'idle') {
+            if (pub) actions.push([pub.state === 'running' ? '⏸ 暂停' : '▶ 继续', () => togglePublishRun()]);
+        } else if (pub) {
             title = text('batchPublishStatus'); done = pub.filledCount || 0; total = pub.total || 0;
             current = pub.state === 'running' ? text('batchPublishCurrent')
                 : [text('batchPublishCurrent'), text('batchPublishBatch'), text('batchPublishPending'), text('batchPublishPause')].filter(Boolean).join(' · ');
-            if (pub.state !== 'done') actions.push([pub.state === 'running' ? '⏸ 暂停' : '▶ 继续', () => togglePublishRun()]);
+            actions.push([pub.state === 'running' ? '⏸ 暂停' : '▶ 继续', () => togglePublishRun()]);
         }
         update(publish, title, done, total, current, actions);
     }
