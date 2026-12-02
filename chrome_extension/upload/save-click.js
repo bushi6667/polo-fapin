@@ -35,8 +35,16 @@
             });
             if (buttons.length !== 1 || buttons[0].disabled) return { ok: false, error: '保存按钮不唯一、未就绪或已禁用' };
             const button = buttons[0];
-            button.scrollIntoView({ block: 'center' });
-            const r = button.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+            const center = () => {
+                const r = button.getBoundingClientRect();
+                return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+            };
+            let { x, y } = center();
+            // 平台保存按钮固定在页脚，已可点击时避免滚动触发表单重渲染。
+            if (document.elementFromPoint(x, y)?.closest('button') !== button) {
+                button.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+                ({ x, y } = center());
+            }
             if (document.elementFromPoint(x, y)?.closest('button') !== button) return { ok: false, error: '保存按钮被遮挡，不点击其他位置' };
             if (mode === 'fallback') button.click();
             return { ok: true, x, y, clicks: state.clicks, presses: state.presses };

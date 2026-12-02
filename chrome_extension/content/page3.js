@@ -3961,7 +3961,7 @@ async function saveDraft(product, opts = {}) {
         if (response && response.ok) {
             if (response.verified === false) {
                 // 点到了保存，但页面上既没成功反馈也没报错：不能冒充"已自动保存"
-                log('⚠️ 已点击保存但未确认成功，请核对（页面无成功提示）', 'warn');
+                log('⚠️ 已发起保存，但平台未返回可确认的保存结果，请核对草稿', 'warn');
                 results.push('⚠️ 保存未确认，请核对');
             } else {
                 log('✅ 平台已确认保存成功', 'success');
@@ -3991,7 +3991,7 @@ async function runSavedReviewPage3(product, opts = {}) {
         save: saveDraft, repair: (p, action) => window.poloRepairMissingPage3(p, action),
         send: message => window.PoloSaveStability.request(() => sendMessageRetry(message, 0)),
         wait: sleep3, log,
-        refreshQuality: () => window.PoloPage3Review.detectQuality(document, realClick),
+        // 自动队列以保存证据和实际字段复查放行，质量助手可在页面上独立使用。
         hold: product._publishTaskId ? reason => window.PoloSaveStability.request(() => sendMessageRetry({
             action: 'holdPublishReview', taskId: product._publishTaskId, row: product.row, reason
         }, 0)) : undefined
@@ -4346,9 +4346,13 @@ function createPage3Panel() {
                 </button>
             </div>
             </div>
+            <details open style="margin-top:8px;">
+                <summary style="cursor:pointer;">运行与属性检查日志</summary>
+                <button type="button" id="polo-copy-log">复制当前页日志</button>
             <div id="polo-log" style="background:#1e1e2e;color:#a6e3a1;padding:10px;border-radius:6px;font-family:monospace;font-size:11px;line-height:1.5;max-height:200px;overflow-y:auto;margin-top:8px;">
                 <div style="color:#a6e3a1;">[系统] 发品助手已加载</div>
             </div>
+            </details>
         </div>
     `;
 
@@ -4366,7 +4370,16 @@ function createPage3Panel() {
     const autofillBtn = document.getElementById('polo-autofill-btn');
     const autofillDropdownBtn = document.getElementById('polo-autofill-dropdown-btn');
     const productInfo = document.getElementById('polo-product-info');
-    const logArea = document.getElementById('polo-log');
+    document.getElementById('polo-copy-log').onclick = async event => {
+        const button = event.currentTarget;
+        try {
+            const logArea = document.getElementById('polo-log');
+            await navigator.clipboard.writeText(logArea.innerText);
+            button.textContent = '已复制当前页日志';
+        } catch (_) {
+            button.textContent = '复制失败，可选中日志手动复制';
+        }
+    };
     const actionMenu = document.getElementById('polo-action-menu');
     const modeOverwriteBtn = document.getElementById('polo-mode-overwrite');
     const modeAppendBtn = document.getElementById('polo-mode-append');
@@ -4409,7 +4422,6 @@ function createPage3Panel() {
             autofillBtn.style.display = 'none';
             autofillDropdownBtn.style.display = 'none';
             actionMenu.style.display = 'none';
-            logArea.style.display = 'none';
             
             if (modeOverwriteBtn) modeOverwriteBtn.style.display = 'none';
             if (modeAppendBtn) modeAppendBtn.style.display = 'none';
@@ -4423,7 +4435,6 @@ function createPage3Panel() {
             pasteBtn.style.display = 'block';
             autofillBtn.style.display = 'block';
             autofillDropdownBtn.style.display = 'block';
-            logArea.style.display = 'block';
             
             if (modeOverwriteBtn) modeOverwriteBtn.style.display = 'flex';
             if (modeAppendBtn) modeAppendBtn.style.display = 'flex';
@@ -4530,8 +4541,9 @@ function createPage3Panel() {
         try {
             await ensureTabActive();
             if (window.PoloSaveReviewRuntime?.has(currentProduct) && !window.PoloSaveReviewRuntime.proof(currentProduct)) {
-                log('已有保存复查进度，保留当前内容，不重新填入整页', 'warn');
-                await runSavedReviewPage3(currentProduct, { resumeOnly: true });
+                // 未完成的旧复查可能已停止，人工接手时检查实际内容，不重复执行旧状态。
+                log('已有未完成的保存复查，改为检查当前内容。可用下方修复按钮补缺，核对草稿后再手动保存。', 'warn');
+                document.getElementById('polo-review-btn')?.click();
                 return;
             }
             log('开始自动填写页3...');

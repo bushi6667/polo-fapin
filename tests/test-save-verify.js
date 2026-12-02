@@ -541,7 +541,7 @@ function seqProbe(fixture) {
         ok(good.messages.filter(m => m.action === 'publishFilled').length === 1, 'verified → 仍上报 publishFilled');
 
         const unv = await runSingle({ saveResponse: { ok: true, verified: false, unverified: true, signals: [] } });
-        ok(logHas(unv, '已点击保存但未确认成功', 'warn'), 'unverified → warn「已点击保存但未确认成功」');
+        ok(logHas(unv, '平台未返回可确认的保存结果', 'warn'), 'unverified → warn「平台未返回可确认的保存结果」');
         ok(!logHas(unv, '✅ 已自动保存'), 'unverified → 不打「✅ 已自动保存」');
         ok(logHas(unv, '自动保存未完成', 'warn'), 'unverified → 调用点 warn 自动保存未完成');
         ok(unv.messages.filter(m => m.action === 'publishFilled').length === 0, 'unverified → 当前行保留，不推进队列');

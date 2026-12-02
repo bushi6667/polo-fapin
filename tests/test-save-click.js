@@ -5,7 +5,7 @@ function fixture(options = {}) {
     let r = { left: 50, top: 600, width: 100, height: 40 };
     const button = { innerText: '保存', disabled: false,
         closest: s => s === 'button' ? button : null,
-        getBoundingClientRect: () => r, scrollIntoView() {},
+        getBoundingClientRect: () => r, scrollIntoView() { events.push('scroll'); },
         click() { events.push('click'); for (const f of listeners.click || []) f({ type: 'click', target: button }); }
     };
     const c = { window: {}, location: { href: 'https://post.alibaba.com/product/publish.htm' },
@@ -39,6 +39,7 @@ function fixture(options = {}) {
 (async () => {
     let f = fixture(), result = await f.run();
     assert.equal(result.method, 'mouse'); assert.equal(f.events.filter(e => e === 'click').length, 1);
+    assert(!f.events.includes('scroll'), '已经可点击的页脚按钮不滚动');
     assert.equal(f.events[0][1], 580); assert(!f.modes.includes('fallback'));
     assert.equal(f.c.window.__poloSaveClickProof, undefined);
     f = fixture({ miss: true }); result = await f.run();

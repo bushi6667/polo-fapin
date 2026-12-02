@@ -538,7 +538,14 @@
                     report('重新检测',result(true,`最新质量分 ${latest.toFixed(1)}；本次未执行保存，分数不作为保存成功证据`));
                 }
             } catch (e) { report('异常',result(null,e.message)); }
-            finally { controls.forEach((e,i) => { e.disabled = disabled[i]; }); btn.disabled = false; btn.removeAttribute('aria-busy'); }
+            finally {
+                // 复查面板会随页面刷新消失，结果同时进入已有诊断日志。
+                if (typeof log === 'function') {
+                    for (const line of lines.values()) log(line, line.startsWith('✓') ? 'info' : 'warn');
+                }
+                controls.forEach((e,i) => { e.disabled = disabled[i]; });
+                btn.disabled = false; btn.removeAttribute('aria-busy');
+            }
         };
         btn.onclick=()=>execute({readOnly:true});
         window.PoloReviewControls?.mount(document,output,checks({}),execute);
